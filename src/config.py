@@ -1,5 +1,6 @@
 import tkinter as tk
 import threading
+import uuid
 from collections import deque
 from datetime import datetime
 from queue import Queue, Empty
@@ -88,15 +89,10 @@ def dated_filename(filename):
 
 
 def validate_config(vars_map):
+    cfg = validate_common_config(vars_map)
     ip = vars_map["ip"].get().strip()
     port = int(vars_map["port"].get().strip())
     slave_id = int(vars_map["slave_id"].get().strip())
-    poll_interval = float(
-        vars_map["poll_interval"].get().strip().replace(",", ".")
-    )
-    max_live_points = int(vars_map["max_live_points"].get().strip())
-    csv_file = vars_map["csv_file"].get().strip()
-    xlsx_file = vars_map["xlsx_file"].get().strip()
 
     if not ip:
         raise ValueError("Podaj adres IP.")
@@ -104,6 +100,58 @@ def validate_config(vars_map):
         raise ValueError("Port musi być w zakresie 1–65535.")
     if not (1 <= slave_id <= 247):
         raise ValueError("Slave ID musi być w zakresie 1–247.")
+
+    return {
+        **cfg,
+        "ip": ip,
+        "port": port,
+        "slave_id": slave_id,
+    }
+
+
+def validate_mqtt_config(vars_map):
+    cfg = validate_common_config(vars_map)
+    host = vars_map["mqtt_host"].get().strip()
+    port = int(vars_map["mqtt_port"].get().strip())
+    down_topic = vars_map["mqtt_down_topic"].get().strip()
+    up_topic = vars_map["mqtt_up_topic"].get().strip()
+    client_id = vars_map["mqtt_client_id"].get().strip()
+    slave_id = int(vars_map["mqtt_slave_id"].get().strip())
+    response_timeout = float(
+        vars_map["mqtt_response_timeout"].get().strip().replace(",", ".")
+    )
+
+    if not host:
+        raise ValueError("Podaj adres brokera MQTT.")
+    if not 1 <= port <= 65535:
+        raise ValueError("Port MQTT musi być w zakresie 1–65535.")
+    if not down_topic or not up_topic:
+        raise ValueError("Podaj oba tematy MQTT.")
+    if not client_id:
+        raise ValueError("Podaj Client ID MQTT.")
+    if not 1 <= slave_id <= 247:
+        raise ValueError("Slave ID musi być w zakresie 1–247.")
+    if response_timeout <= 0:
+        raise ValueError("Limit czasu odpowiedzi MQTT musi być większy od 0.")
+
+    return {
+        **cfg,
+        "mqtt_host": host,
+        "mqtt_port": port,
+        "mqtt_down_topic": down_topic,
+        "mqtt_up_topic": up_topic,
+        "mqtt_client_id": client_id,
+        "slave_id": slave_id,
+        "response_timeout": response_timeout,
+    }
+
+
+def validate_common_config(vars_map):
+    poll_interval = float(vars_map["poll_interval"].get().strip().replace(",", "."))
+    max_live_points = int(vars_map["max_live_points"].get().strip())
+    csv_file = vars_map["csv_file"].get().strip()
+    xlsx_file = vars_map["xlsx_file"].get().strip()
+
     if poll_interval <= 0:
         raise ValueError("Interwał odczytu musi być większy od 0.")
     if max_live_points < 5:
@@ -114,9 +162,6 @@ def validate_config(vars_map):
         raise ValueError("Podaj nazwę pliku XLSX.")
 
     return {
-        "ip": ip,
-        "port": port,
-        "slave_id": slave_id,
         "poll_interval": poll_interval,
         "max_live_points": max_live_points,
         "csv_file": csv_file,
@@ -147,44 +192,97 @@ def run_control_window():
         "export_xlsx_on_exit": tk.BooleanVar(
             value=DEFAULT_CONFIG["export_xlsx_on_exit"]
         ),
+        "mqtt_host": tk.StringVar(value="broker.emqx.io"),
+        "mqtt_port": tk.StringVar(value="1883"),
+        "mqtt_down_topic": tk.StringVar(
+            value="test/pusr/USR_DR164_TEST_01/daniel/down"
+        ),
+        "mqtt_up_topic": tk.StringVar(
+            value="test/pusr/USR_DR164_TEST_01/daniel/up"
+        ),
+        "mqtt_client_id": tk.StringVar(
+            value=f"me231-reader-{uuid.uuid4().hex[:8]}"
+        ),
+        "mqtt_slave_id": tk.StringVar(value=str(DEFAULT_CONFIG["slave_id"])),
+        "mqtt_response_timeout": tk.StringVar(value="10"),
     }
 
     controls = ttk.Frame(frame)
-    controls.grid(row=0, column=0, sticky="nsew")
+    controls.grid(row=0, column=0, sticky="ew")
+    controls.columnconfigure(0, weight=1)
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(1, weight=1)
 
-    fields = [
-        ("Adres IP (USR-DR164):", "ip"),
-        ("Port TCP:", "port"),
-        ("Slave ID (ME231):", "slave_id"),
-        ("Interwał odczytu [s]:", "poll_interval"),
-        ("Liczba próbek na wykresie:", "max_live_points"),
-        ("Plik CSV:", "csv_file"),
-        ("Plik raportu XLSX:", "xlsx_file"),
-    ]
+    source_tabs = ttk.Notebook(controls)
+    source_tabs.grid(row=0, column=0, columnspan=2, sticky="ew")
+    modbus_tab = ttk.Frame(source_tabs, padding=8)
+    mqtt_tab = ttk.Frame(source_tabs, padding=8)
+    source_tabs.add(modbus_tab, text="Modbus TCP")
+    source_tabs.add(mqtt_tab, text="MQTT")
 
-    for idx, (label_text, key) in enumerate(fields):
-        ttk.Label(controls, text=label_text).grid(
-            row=idx // 4, column=(idx % 4) * 2, sticky="w", padx=(0, 6), pady=4
-        )
-        ttk.Entry(controls, textvariable=vars_map[key], width=18).grid(
-            row=idx // 4, column=(idx % 4) * 2 + 1, sticky="ew", pady=4
-        )
+    def add_fields(parent, fields, columns=2):
+        for idx, (label_text, key) in enumerate(fields):
+            row, pair_column = divmod(idx, columns)
+            label_column = pair_column * 2
+            ttk.Label(parent, text=label_text).grid(
+                row=row, column=label_column, sticky="w", padx=(0, 6), pady=4
+            )
+            ttk.Entry(parent, textvariable=vars_map[key], width=28).grid(
+                row=row, column=label_column + 1, sticky="ew", pady=4
+            )
+            parent.columnconfigure(label_column + 1, weight=1)
+
+    add_fields(
+        modbus_tab,
+        [
+            ("Adres IP (USR-DR164):", "ip"),
+            ("Port TCP:", "port"),
+            ("Slave ID (ME231):", "slave_id"),
+        ],
+    )
+    add_fields(
+        mqtt_tab,
+        [
+            ("Broker:", "mqtt_host"),
+            ("Port:", "mqtt_port"),
+            ("Publikuj zapytania (down):", "mqtt_down_topic"),
+            ("Odbieraj odpowiedzi (up):", "mqtt_up_topic"),
+            ("Client ID:", "mqtt_client_id"),
+            ("Slave ID (ME231):", "mqtt_slave_id"),
+            ("Timeout odpowiedzi [s]:", "mqtt_response_timeout"),
+        ],
+    )
+    ttk.Label(
+        mqtt_tab,
+        text="Broker publiczny: wiadomości MQTT nie są szyfrowane i mogą być widoczne dla innych.",
+        wraplength=680,
+    ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+    common = ttk.LabelFrame(controls, text="Zapis i wykresy", padding=8)
+    common.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    add_fields(
+        common,
+        [
+            ("Interwał odczytu [s]:", "poll_interval"),
+            ("Liczba próbek na wykresie:", "max_live_points"),
+            ("Plik CSV:", "csv_file"),
+            ("Plik raportu XLSX:", "xlsx_file"),
+        ],
+    )
 
     ttk.Checkbutton(
-        controls,
+        common,
         text="Eksportuj raport XLSX z wykresami po Stop / zamknięciu",
         variable=vars_map["export_xlsx_on_exit"],
     ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 4))
 
     status_var = tk.StringVar(value="Zatrzymano")
     ttk.Label(controls, textvariable=status_var).grid(
-        row=2, column=4, columnspan=4, sticky="e"
+        row=2, column=0, sticky="w", pady=(6, 0)
     )
 
     plot_frame = ttk.Frame(frame)
-    plot_frame.grid(row=1, column=0, sticky="nsew")
+    plot_frame.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
     status_queue = Queue()
     stop_event = threading.Event()
     stop_event.set()
@@ -218,13 +316,23 @@ def run_control_window():
 
     def on_start():
         nonlocal worker, live_buffer
-        from .modbus import modbus_worker
 
         if worker and worker.is_alive():
             messagebox.showwarning("Zbieranie aktywne", "Najpierw zatrzymaj zbieranie danych.", parent=root)
             return
         try:
-            cfg = validate_config(vars_map)
+            if source_tabs.index(source_tabs.select()) == 1:
+                from .mqtt_reader import mqtt_worker
+
+                cfg = validate_mqtt_config(vars_map)
+                worker_function = mqtt_worker
+                worker_name = "mqtt-worker"
+            else:
+                from .modbus import modbus_worker
+
+                cfg = validate_config(vars_map)
+                worker_function = modbus_worker
+                worker_name = "modbus-worker"
         except (ValueError, TypeError) as exc:
             messagebox.showerror("Błąd konfiguracji", str(exc), parent=root)
             return
@@ -236,10 +344,10 @@ def run_control_window():
         status_var.set("Łączenie...")
         on_stop.cfg = cfg
         worker = threading.Thread(
-            target=modbus_worker,
+            target=worker_function,
             args=(cfg, stop_event, buffer_lock, live_buffer, status_queue),
             daemon=True,
-            name="modbus-worker",
+            name=worker_name,
         )
         worker.start()
         start_btn.state(["disabled"])
@@ -266,7 +374,7 @@ def run_control_window():
         root.destroy()
 
     btn_frame = ttk.Frame(controls)
-    btn_frame.grid(row=2, column=8, columnspan=2, sticky="e")
+    btn_frame.grid(row=2, column=1, sticky="e")
     start_btn = ttk.Button(btn_frame, text="Start", command=on_start)
     start_btn.grid(row=0, column=0, padx=(0, 8))
     stop_btn = ttk.Button(btn_frame, text="Stop", command=lambda: on_stop(export=True))

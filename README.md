@@ -1,6 +1,6 @@
 # Monitoring licznika ME231
 
-Aplikacja desktopowa odczytuje pomiary z licznika ME231 przez bramkę USR-DR164 (Modbus TCP), zapisuje dane do CSV i pokazuje wykresy na żywo. Po zamknięciu może utworzyć raport XLSX z wykresami.
+Aplikacja desktopowa odczytuje pomiary z licznika ME231 przez bramkę USR-DR164 (Modbus TCP albo MQTT), zapisuje dane do CSV i pokazuje wykresy na żywo. Po zamknięciu może utworzyć raport XLSX z wykresami.
 
 ## Wymagania
 
@@ -22,7 +22,9 @@ python3 -m pip install -r requirements.txt
 python3 -m src.main
 ```
 
-W oknie programu ustaw adres IP bramki, port, Slave ID licznika oraz nazwy plików. Domyślne nazwy zawierają bieżącą datę, np. `me231_pomiary_2026-11-21.csv`. Przycisk `Start` uruchamia zbieranie danych w osobnym wątku, a `Stop` zatrzymuje je i generuje raport XLSX. Dane CSV są dopisywane do wskazanego pliku.
+Wybierz zakładkę `Modbus TCP` albo `MQTT`. W zakładce MQTT ustaw broker, port, Client ID i tematy; domyślne wartości to `broker.emqx.io:1883`, `test/pusr/USR_DR164_TEST_01/daniel/down` (zapytania) i `test/pusr/USR_DR164_TEST_01/daniel/up` (odpowiedzi). Client ID jest generowany osobno przy uruchomieniu aplikacji, by nie kolidował z ID konwertera. Ustaw też Slave ID licznika oraz nazwy plików. Domyślne nazwy zawierają bieżącą datę, np. `me231_pomiary_2026-11-21.csv`. Przycisk `Start` uruchamia zbieranie danych w osobnym wątku, a `Stop` zatrzymuje je i generuje raport XLSX. Dane CSV są dopisywane do wskazanego pliku.
+
+Tryb MQTT wysyła zapytania Modbus do tematu `down`, subskrybuje odpowiedzi z tematu `up` i sprawdza CRC przed dekodowaniem pomiarów. Broker `broker.emqx.io` jest publiczny i port `1883` nie szyfruje komunikacji; nie używaj tych tematów do poufnych danych. Broker publiczny może też nie gwarantować prywatności ani stałej dostępności.
 
 Na wykresach pokazywana jest sama godzina (`GG:MM:SS`); pełna data pozostaje w pliku CSV. Wykresy na żywo podzielone są na zakładki: przebiegi podstawowe (moce, napięcia, prądy), odkształcenia harmoniczne THD (dla napięć i prądów fazowych) oraz widok łączony.
 
